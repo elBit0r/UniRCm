@@ -133,3 +133,8 @@ current features.
 - **0.2.4 packages.** Built Debian 13 and Ubuntu 26.04 amd64 packages.
   APT upgrade simulation, Qt offscreen startup, FreeRDP bridge initialization,
   and encrypted archive backup and restore passed in both build environments.
+- **0.2.5 package.** Built the Ubuntu 26.04 amd64 package and verified its
+  SHA-256 checksum, APT upgrade simulation, Qt offscreen startup, and native
+  FreeRDP bridge loading. The extracted package passed 31 targeted tests,
+  including SQLCipher, archive recovery, startup behavior and loopback SFTP.
+  Three optional SSH password tests were skipped because Paramiko was absent.
