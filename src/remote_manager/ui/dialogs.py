@@ -23,6 +23,7 @@ from remote_manager.storage.vault import DEFAULT_KDF_ITERATIONS, MAX_KDF_ITERATI
 from remote_manager.storage.kdf import KeyFileError
 from remote_manager.storage.vault import BackupError, UnsupportedSchemaVersion
 from remote_manager.terminal.ssh import ssh_command
+from remote_manager.web_options import allows_web_autofill, web_url
 from remote_manager.terminal.private_key import read_imported_key
 from remote_manager.terminal.appearance import DEFAULT_OPTIONS, default_font
 
@@ -440,6 +441,7 @@ class ProfileDialog(QDialog):
         self.protocol.addItem('RDP — embedded desktop', 'rdp')
         self.protocol.addItem(self.tr('VNC — embedded desktop'), 'vnc')
         self.protocol.addItem('Telnet — unencrypted', 'telnet')
+        self.protocol.addItem(self.tr('Web — private browser tab'), 'web')
         self.protocol.setCurrentIndex(max(0, self.protocol.findData(self.profile.get('protocol', 'ssh'))))
         self.connect_at_startup = QCheckBox(self.tr('Connect at startup'))
         self.connect_at_startup.setIcon(connection_icon('terminal', self.palette()))
@@ -449,6 +451,17 @@ class ProfileDialog(QDialog):
         form.addRow(icon_label(self, self.tr('Protocol'), 'network', self.protocol), self.protocol)
         form.addRow(icon_label(self, self.tr('Hostname / SSH alias'), 'server', self.fields['host']),
                     validated_field(self, self.fields['host']))
+        self.web_url = QLineEdit(self.profile.get('web_options', {}).get('url', ''))
+        self.web_url.setPlaceholderText('https://firewall.example/')
+        self.web_url.setToolTip(self.tr('Enter the firewall URL. Open the saved connection to configure Web autofill.'))
+        self.web_url_row = validated_field(self, self.web_url)
+        form.addRow(icon_label(self, self.tr('Web URL'), 'network', self.web_url), self.web_url_row)
+        self.web_allow_http = QCheckBox(self.tr('Allow autofill over unencrypted HTTP'))
+        self.web_allow_http.setIcon(connection_icon('lock', self.palette()))
+        self.web_allow_http.setChecked(self.profile.get('web_options', {}).get('allow_http_autofill', False))
+        self.web_allow_http.setToolTip(self.tr('The password stays encrypted in the vault. The HTTP site receives it without encryption when you sign in.'))
+        form.addRow(self.web_allow_http)
+        self.web_url.textChanged.connect(self.update_web_controls)
         self.desktop_port = QSpinBox()
         self.desktop_port.setRange(1, 65535)
         self.desktop_port.setValue(self.profile.get('port', 3389))
@@ -459,7 +472,7 @@ class ProfileDialog(QDialog):
         port_layout.addWidget(self.port)
         form.addRow(icon_label(self, self.tr('Port'), 'plug', self.port), self.port_row)
         self.desktop_port.setToolTip(self.tr('Connection port. Editing the SSH port overrides the inherited group value.'))
-        self._protocol_ports = dict(ssh=22, rdp=3389, vnc=5900, telnet=23)
+        self._protocol_ports = dict(ssh=22, rdp=3389, vnc=5900, telnet=23, web=443)
         self._protocol_ports[self.profile.get('protocol', 'ssh')] = self.profile.get('port', 22)
         self._port_protocol = None
         ssh = QWidget()
@@ -736,6 +749,9 @@ class ProfileDialog(QDialog):
         self.desktop_port.setValue(self._protocol_ports[protocol])
         self.desktop_port.blockSignals(False)
         self.desktop_port.setEnabled(protocol in ('ssh', 'rdp', 'vnc', 'telnet'))
+        self.update_web_controls()
+        self.general_form.setRowVisible(self.fields['host'].parentWidget(), protocol != 'web')
+        self.general_form.setRowVisible(self.port_row, protocol != 'web')
         self.ssh_modes['port'].setVisible(is_ssh)
         if is_ssh:
             self.update_effective_values()
@@ -746,6 +762,15 @@ class ProfileDialog(QDialog):
         if hasattr(self, 'commands_form'):
             self.commands_form.setRowVisible(self.ssh_startup_commands, is_ssh)
         self.update_credential_controls()
+
+    def update_web_controls(self):
+        is_web = self.protocol.currentData() == 'web'
+        self.general_form.setRowVisible(self.web_url_row, is_web)
+        try:
+            is_http = web_url(self.web_url.text().strip()).scheme() == 'http'
+        except ValueError:
+            is_http = False
+        self.general_form.setRowVisible(self.web_allow_http, is_web and is_http)
 
     def update_general_port(self, value):
         if self.protocol.currentData() == 'ssh':
@@ -797,12 +822,13 @@ class ProfileDialog(QDialog):
         self.general_form.setRowVisible(self.telnet_login, protocol == 'telnet')
         self.credential_selector.setEnabled(not manual_telnet)
         self.credential_selector.setToolTip(self.tr('Manual Telnet login does not use stored credentials.') if manual_telnet else '')
-        username_used = protocol in ('ssh', 'rdp') or (
+        username_used = protocol in ('ssh', 'rdp', 'web') or (
             protocol == 'telnet' and self.telnet_login.currentData() == 'username_password')
         password_used = not manual_telnet
+        self.general_form.setRowVisible(self.authentication, protocol != 'web')
         self.authentication.setEnabled(password_used)
         self.authentication.model().item(self.authentication.findData('prompt_both')).setEnabled(username_used)
-        authentication = self.authentication.currentData()
+        authentication = 'configured' if protocol == 'web' else self.authentication.currentData()
         if authentication == 'prompt_both' and password_used and not username_used:
             self.authentication.setCurrentIndex(self.authentication.findData('prompt_password'))
             return
@@ -902,8 +928,10 @@ class ProfileDialog(QDialog):
 
     def save(self):
         self.error.clear()
-        if not require_fields(self, [(self.fields['name'], 'Enter a connection name.'),
-                                     (self.fields['host'], 'Enter a hostname or SSH alias.')]):
+        is_web = self.protocol.currentData() == 'web'
+        destination = ((self.web_url, 'Enter a Web URL.') if is_web
+                       else (self.fields['host'], 'Enter a hostname or SSH alias.'))
+        if not require_fields(self, [(self.fields['name'], 'Enter a connection name.'), destination]):
             return
         profile = {key: field.text().strip() for key, field in self.fields.items()}
         profile.update(self.credentials.values())
@@ -931,7 +959,21 @@ class ProfileDialog(QDialog):
             profile['ssh_modes'] = {key: mode.currentData() for key, mode in self.ssh_modes.items()}
             profile['ssh_modes'].update({key: mode.currentData() for key, mode in self.appearance_modes.items()})
             profile['telnet_options'] = dict(term=self.telnet_term.text().strip(), encoding=self.telnet_encoding.currentData(), login_mode=self.telnet_login.currentData(), username_prompt=self.telnet_username_prompt.text().strip(), password_prompt=self.telnet_password_prompt.text().strip())
-            if profile['protocol'] == 'telnet':
+            if is_web:
+                target = web_url(self.web_url.text().strip())
+                url = bytes(target.toEncoded()).decode('ascii')
+                existing = self.profile.get('web_options', {})
+                options = {'url': url}
+                if target.scheme() == 'http' and self.web_allow_http.isChecked():
+                    options['allow_http_autofill'] = True
+                if url == existing.get('url') and existing.get('login') and allows_web_autofill(target, options):
+                    options['login'] = existing['login']
+                profile.update(host=target.host(), port=target.port(443 if target.scheme() == 'https' else 80),
+                               web_options=options, authentication='configured')
+                profile['ssh_modes']['port'] = 'override'
+                profile['ssh_modes']['username'] = (
+                    'credential' if profile['credential_source'] in ('shared', 'inherit') else 'override')
+            elif profile['protocol'] == 'telnet':
                 from remote_manager.terminal.telnet import validate_profile
                 profile.update(port=self.port.value(), connect_timeout=self.telnet_timeout.value())
                 profile['ssh_modes'].update(port='override', connect_timeout='override')

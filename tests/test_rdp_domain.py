@@ -73,7 +73,7 @@ def test_existing_v14_database_migrates(tmp_path):
     vault.connection.commit()
     vault.close()
     vault = Vault(path, 'master')
-    assert vault.connection.execute('PRAGMA user_version').fetchone()[0] == 22
+    assert vault.connection.execute('PRAGMA user_version').fetchone()[0] == 23
     profile = vault.profiles(profile_id)[0]
     assert profile['rdp_domain'] == ''
     assert profile['password'] == 'secret'

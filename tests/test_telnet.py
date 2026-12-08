@@ -273,7 +273,7 @@ def test_schema8_upgrade_keeps_shared_references(tmp_path):
     saved = vault.profiles()[0]
     assert saved['telnet_options'] == {}  # Manual login is the upgrade default.
     assert vault.effective_profile(saved)['password'] == 'existing-secret'
-    assert vault.connection.execute('PRAGMA user_version').fetchone()[0] == 22
+    assert vault.connection.execute('PRAGMA user_version').fetchone()[0] == 23
     vault.close()
 
 

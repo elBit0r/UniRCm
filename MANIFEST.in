@@ -1,5 +1,7 @@
 include scripts/build_rdp.py
 include scripts/build_deb.py
+include packaging/debian/copyright
+include packaging/debian/changelog.in
 recursive-include src/remote_manager/protocols/native *.c *.h
 global-exclude *.so
 include tests/rdp_native_harness.c

@@ -15,6 +15,7 @@ current features.
   sessions and changed-certificate acceptance limited to the active session.
 - [ ] Verify Telnet login against a real router or switch.
 - [ ] Verify authenticated VNC rendering and input on a real server.
+- [ ] Verify Web login detection and autofill against real firewall interfaces.
 - [ ] Verify the Debian 13 amd64 package in an interactive desktop session.
 - [ ] Run the Docker/Podman package build end to end and review distribution
   dependencies and artwork obligations.
@@ -28,8 +29,21 @@ current features.
 - Experimental VNC supports RFB 3.8, classic password authentication, raw
   frames, resize, scaling, keyboard and mouse input and view-only mode.
   TLS, clipboard, fullscreen and additional encodings are deferred.
+- Web autofill covers supported single-page forms. Ambiguous forms can use
+  manual field selection. Multi-step sign-ins require manual entry.
 
 ## Recorded verification
+
+- **0.2.6 Debian packages.** Built amd64 packages for Debian 13 and Ubuntu
+  26.04. Each package includes the copyright and matching compressed
+  changelog. SQLCipher and the FreeRDP bridge (ABI 3) loaded in the respective
+  build environments. Installation and live RDP sessions remain to be tested.
+
+- **Private Web sign-in.** Linux loopback tests verified HTTPS form setup,
+  certificate rejection, SQLCipher credential storage, autofill after reopening,
+  and manual submission. HTTP requires per-connection opt-in and displays a
+  plaintext warning. A recognized first login prompts for consent, and
+  declining leaves the vault untouched. Autofill is bound to the saved URL.
 
 - **Legacy vault permissions.** Linux tests verified that an invalid password
   leaves the database mode intact, a valid password restores mode `0600`, and

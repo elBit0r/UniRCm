@@ -7,21 +7,24 @@ Use --target for a native build on the matching distribution with /usr/bin/pytho
 from __future__ import annotations
 
 import argparse
+import gzip
 import importlib.util
 import os
 from pathlib import Path
 import re
 import shutil
+from string import Template
 import subprocess
 import sys
 import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
+DEBIAN_DOCS = ROOT / 'packaging/debian'
 MAINTAINER = 'victor <victor@unirc.eu>'
 TARGETS = {
-    'debian13': ('debian', '13', 13),
-    'ubuntu26.04': ('ubuntu', '26.04', 14),
+    'debian13': ('debian', '13', 13, 'trixie'),
+    'ubuntu26.04': ('ubuntu', '26.04', 14, 'resolute'),
 }
 IMAGES = {
     'debian13': 'docker.io/library/debian:13',
@@ -105,7 +108,7 @@ def main() -> int:
     release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines() if '=' in line)
     host_release = (release.get('ID', '').strip('"'), release.get('VERSION_ID', '').strip('"'))
     target = args.target
-    distro, version_id, python_minor = TARGETS[target]
+    distro, version_id, python_minor, distribution = TARGETS[target]
     if host_release != (distro, version_id):
         parser.error(f'--target {target} requires its matching build environment; found {" ".join(host_release)}')
     if Path(sys.prefix) != Path(sys.base_prefix) or not Path(sys.executable).samefile('/usr/bin/python3'):
@@ -160,7 +163,12 @@ def main() -> int:
         doc.mkdir(parents=True)
         shutil.copy2(ROOT / 'LICENSE', doc / 'LICENSE')
         shutil.copy2(ROOT / 'README.md', doc / 'README.md')
-        write(doc / 'copyright', 'UniRCm application code: GPL-3.0-or-later.\nSee LICENSE for the complete GPLv3 terms.\nThird-party components retain their own licenses; see the bundled\n*.dist-info license files and remote_manager/ui/assets/papirus/LICENSE\nand SOURCES.json under /usr/lib/unircm.\n')
+        write(doc / 'copyright', (DEBIAN_DOCS / 'copyright').read_text(encoding='utf-8'))
+        changelog = Template((DEBIAN_DOCS / 'changelog.in').read_text()).substitute(
+            version=version, distribution=distribution, maintainer=args.maintainer)
+        changelog_path = doc / 'changelog.Debian.gz'
+        changelog_path.write_bytes(gzip.compress(changelog.encode('utf-8'), mtime=0))
+        changelog_path.chmod(0o644)
         # Derive native library constraints from the binaries actually shipped.
         # Mark the staging root so dpkg-shlibdeps recognizes bundled libraries
         # (such as SQLCipher's libcrypto) as part of this same package.
@@ -178,7 +186,7 @@ def main() -> int:
         if native_dependencies:
             depends.append(native_dependencies)
         size = sum(p.stat().st_size for p in stage.rglob('*') if p.is_file())
-        write(stage / 'DEBIAN/control', f'Package: unircm\nVersion: {version}\nArchitecture: {arch}\nMaintainer: {args.maintainer}\nSection: net\nPriority: optional\nDepends: {", ".join(depends)}\nRecommends: libvncclient1\nInstalled-Size: {(size + 1023) // 1024}\nDescription: Uni Remote Connection Manager\n Encrypted connection profiles and shared credentials with real SSH sessions.\n')
+        write(stage / 'DEBIAN/control', f'Package: unircm\nVersion: {version}\nArchitecture: {arch}\nMaintainer: {args.maintainer}\nSection: net\nPriority: optional\nDepends: {", ".join(depends)}\nRecommends: libvncclient1, python3-pyqt6.qtwebengine\nInstalled-Size: {(size + 1023) // 1024}\nDescription: Uni Remote Connection Manager\n Encrypted connection profiles and shared credentials with real SSH sessions.\n')
         artifact = output / f'unircm_{version}_{arch}.deb'
         run('dpkg-deb', '--root-owner-group', '--build', str(stage), str(artifact))
         run('dpkg-deb', '--info', str(artifact))

@@ -399,7 +399,7 @@ def test_schema_backup_happens_before_migration(tmp_path, monkeypatch):
     assert path.read_bytes() == before
 
     vault = ArchiveVault(path, 'master')
-    assert vault.connection.execute('PRAGMA user_version').fetchone()[0] == 22
+    assert vault.connection.execute('PRAGMA user_version').fetchone()[0] == 23
     assert vault.inactivity_minutes() == 7
     vault.close()
     backup, = tmp_path.glob('*.backup-*-schema-17-schema.uni')

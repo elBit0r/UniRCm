@@ -4,12 +4,13 @@ from time import monotonic
 from PyQt6.sip import isdeleted
 
 from PyQt6.QtCore import Qt, QEvent, QSize, QTimer, pyqtSignal, QPointF
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut, QPainter
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QKeySequence, QShortcut, QPainter
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QSpinBox, QSplitter, QSplitterHandle, QStyle, QStyleOptionToolButton, QStylePainter, QWidget, QVBoxLayout,
                             QMenu, QInputDialog, QTabWidget, QToolButton, QHBoxLayout, QSizePolicy, QTreeWidget, QTreeWidgetItem, QDialogButtonBox)
 
 from remote_manager import APP_SHORT_NAME, APP_NAME, __version__
 from remote_manager.protocols.validation import validate_profile
+from remote_manager.web_options import web_url
 from remote_manager.storage.archive import ArchiveCloseError, ArchiveVault
 from remote_manager.terminal.public_key import public_key_from_private
 from remote_manager.terminal.ssh import Terminal
@@ -24,6 +25,12 @@ from .session_status import SessionStatusLabel
 from .terminal_tabs import TerminalTabs
 from .session_workspace import SessionWorkspace, sessions, active_session
 from .icons import ssh_icon, connection_icon, group_icon, action_icon
+
+# Qt WebEngine Widgets must be imported before QApplication exists.
+try:
+    from remote_manager.protocols.web import WebSession
+except ImportError:
+    WebSession = None
 
 
 class TreeGripButton(QToolButton):
@@ -1207,6 +1214,11 @@ class MainWindow(QMainWindow):
         if vault is None or self._locking:
             return
         try:
+            if profile.get('protocol') == 'web':
+                if WebSession is None:
+                    self.offer_system_browser(profile)
+                    return
+                return self.add_session_tab(WebSession(profile, vault, self), profile)
             profile = prepare_connection_credentials(vault.effective_profile(profile), self)
             if profile is None or self.vault is not vault or self._locking:
                 return
@@ -1223,6 +1235,30 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, self.tr('Connection failed'), str(error))
             return
         return self.add_session_tab(terminal, profile)
+
+    def offer_system_browser(self, profile):
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle(self.tr('Private Web tab unavailable'))
+        target = web_url(profile['web_options']['url'])
+        message = self.tr('Install the optional Web backend to use private tabs and vault autofill.')
+        if target.scheme() == 'http':
+            message += '\n' + self.tr('This connection uses unencrypted HTTP.')
+        dialog.setText(message)
+        open_button = dialog.addButton(self.tr('Open in system browser'), QMessageBox.ButtonRole.AcceptRole)
+        open_button.setIcon(action_icon(self, 'Connect'))
+        open_button.setToolTip(self.tr('Open the URL externally without vault autofill.'))
+        cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        cancel.setText(self.tr('Cancel'))
+        cancel.setIcon(action_icon(self, 'Cancel'))
+        cancel.setToolTip(self.tr('Close without opening the connection.'))
+        dialog.setDefaultButton(cancel)
+        dialog.exec()
+        if isdeleted(dialog):
+            return
+        opened = dialog.clickedButton() is open_button
+        dialog.deleteLater()
+        if opened and self.vault is not None and not self._locking:
+            QDesktopServices.openUrl(target)
 
     def refresh_local_profiles(self, selected=None):
         current = self.local_tree.currentItem()
@@ -1325,6 +1361,8 @@ class MainWindow(QMainWindow):
         protocol = terminal.session_status.protocol
         if protocol == 'LOCAL':
             terminal._workspace_tooltip = profile['name']
+        elif protocol == 'WEB':
+            terminal._workspace_tooltip = f"{protocol} — {profile['host']}:{profile['port']}"
         else:
             warning = self.tr(' — Unencrypted connection') if protocol == 'TELNET' else ''
             terminal._workspace_tooltip = f"{protocol} — {profile['username']}@{profile['host']}:{profile['port']}{warning}"

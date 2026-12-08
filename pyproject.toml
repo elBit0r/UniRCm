@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unix-remote-manager"
-version = "0.2.5"
+version = "0.2.6"
 description = "Uni Remote Connection Manager (UniRCm)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,6 +14,7 @@ authors = []
 dependencies = ["PyQt6>=6.6,<7", "sqlcipher3-binary==0.6.0", "pyte==0.8.2", "telnetlib3==5.0.2"]
 
 [project.optional-dependencies]
+web = ["PyQt6-WebEngine>=6.6,<7"]
 dev = ["pytest>=8,<10", "pytest-qt>=4.4,<6"]
 
 [project.scripts]

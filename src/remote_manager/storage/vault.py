@@ -1,6 +1,7 @@
 """SQLCipher-only profile persistence. Passwords are never persisted separately."""
 from remote_manager.ssh_options import validate_advanced
 from remote_manager.rdp_options import validate_options as validate_rdp_options
+from remote_manager.web_options import validate_web_options
 
 from datetime import datetime, timezone
 import json
@@ -25,7 +26,7 @@ def validate_kdf_iterations(iterations, *, minimum=LEGACY_KDF_ITERATIONS):
         raise ValueError('Invalid key derivation iteration count.')
 
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 MAX_SSH_RECONNECT_DELAY = 600
 
 
@@ -237,6 +238,11 @@ class Vault:
                     if 'ssh_startup_commands' not in columns:
                         self.connection.execute("ALTER TABLE profiles ADD COLUMN ssh_startup_commands TEXT NOT NULL DEFAULT ''")
                     self.connection.execute('PRAGMA user_version = 22')
+                if self.connection.execute('PRAGMA user_version').fetchone()[0] < 23:
+                    columns = {row[1] for row in self.connection.execute('PRAGMA table_info(profiles)')}
+                    if 'web_options' not in columns:
+                        self.connection.execute("ALTER TABLE profiles ADD COLUMN web_options TEXT NOT NULL DEFAULT '{}'")
+                    self.connection.execute('PRAGMA user_version = 23')
         except Exception:
             connection.close()
             raise
@@ -593,6 +599,9 @@ class Vault:
             profile['terminal_options'] = json.loads(profile['terminal_options'])
             profile['telnet_options'] = json.loads(profile['telnet_options'])
             profile['rdp_options'] = json.loads(profile['rdp_options'])
+            web_options = profile.pop('web_options')
+            if profile['protocol'] == 'web':
+                profile['web_options'] = json.loads(web_options)
             profile['ssh_advanced'] = json.loads(profile['ssh_advanced'])
             modes = json.loads(profile.pop('ssh_modes'))
             if modes:
@@ -696,7 +705,7 @@ class Vault:
             self.require_shared_credential(credential_id)
         else:
             credential_id = None
-        if profile.get('protocol', 'ssh') not in ('ssh', 'telnet', 'rdp', 'vnc'):
+        if profile.get('protocol', 'ssh') not in ('ssh', 'telnet', 'rdp', 'vnc', 'web'):
             raise ValueError('Unsupported connection protocol.')
         from remote_manager.terminal.telnet import validate_options
         telnet_options = profile.get('telnet_options', {})
@@ -714,14 +723,17 @@ class Vault:
         startup_commands = profile.get('ssh_startup_commands', '')
         if not isinstance(startup_commands, str) or '\x00' in startup_commands:
             raise ValueError('Enter valid SSH startup commands.')
-        values += (*commands, startup_commands)
+        web_options = profile.get('web_options', {}) if profile.get('protocol') == 'web' else {}
+        if profile.get('protocol') == 'web':
+            validate_web_options(web_options)
+        values += (*commands, startup_commands, json.dumps(web_options))
         if source == 'local':
             self.connection.execute('INSERT INTO credentials(id,username,password,key_passphrase) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET username=excluded.username,password=excluded.password,key_passphrase=excluded.key_passphrase',
                                     (credential_id, profile['username'], password, key_passphrase))
         if profile.get('id') is None:
-            return self.connection.execute('INSERT INTO profiles(name,host,port,username,identity_file,folder_id,protocol,icon,tab_color,terminal_options,ssh_modes,connect_timeout,credential_id,credential_source,telnet_options,connect_at_startup,ssh_advanced,rdp_domain,rdp_options,ssh_reconnect_delay,authentication,before_connect_command,after_disconnect_command,ssh_startup_commands) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', values).lastrowid
+            return self.connection.execute('INSERT INTO profiles(name,host,port,username,identity_file,folder_id,protocol,icon,tab_color,terminal_options,ssh_modes,connect_timeout,credential_id,credential_source,telnet_options,connect_at_startup,ssh_advanced,rdp_domain,rdp_options,ssh_reconnect_delay,authentication,before_connect_command,after_disconnect_command,ssh_startup_commands,web_options) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', values).lastrowid
         self.connection.execute("DELETE FROM tree_order WHERE kind='profile' AND item_id=? AND EXISTS (SELECT 1 FROM profiles WHERE id=? AND folder_id IS NOT ?)", (profile['id'], profile['id'], profile.get('folder_id')))
-        self.connection.execute('UPDATE profiles SET name=?,host=?,port=?,username=?,identity_file=?,folder_id=?,protocol=?,icon=?,tab_color=?,terminal_options=?,ssh_modes=?,connect_timeout=?,credential_id=?,credential_source=?,telnet_options=?,connect_at_startup=?,ssh_advanced=?,rdp_domain=?,rdp_options=?,ssh_reconnect_delay=?,authentication=?,before_connect_command=?,after_disconnect_command=?,ssh_startup_commands=? WHERE id=?', values + (profile['id'],))
+        self.connection.execute('UPDATE profiles SET name=?,host=?,port=?,username=?,identity_file=?,folder_id=?,protocol=?,icon=?,tab_color=?,terminal_options=?,ssh_modes=?,connect_timeout=?,credential_id=?,credential_source=?,telnet_options=?,connect_at_startup=?,ssh_advanced=?,rdp_domain=?,rdp_options=?,ssh_reconnect_delay=?,authentication=?,before_connect_command=?,after_disconnect_command=?,ssh_startup_commands=?,web_options=? WHERE id=?', values + (profile['id'],))
         return profile['id']
 
     def copy_profile(self, profile_id, folder_id, anchor=None, after=False):

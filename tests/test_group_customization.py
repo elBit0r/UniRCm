@@ -140,7 +140,7 @@ def test_schema11_adds_customization_without_changing_profiles(tmp_path):
     vault = Vault(path, 'master')
     assert vault.profiles()[0] == profile
     assert vault.tree_positions() == {}
-    assert vault.connection.execute('PRAGMA user_version').fetchone()[0] == 22
+    assert vault.connection.execute('PRAGMA user_version').fetchone()[0] == 23
     vault.close()
 
 
